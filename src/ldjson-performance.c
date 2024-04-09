@@ -208,7 +208,7 @@ _import_thread (void *p)
       abort ();
    }
 
-   BSON_APPEND_BOOL (&opts, "validate", false);
+   // BSON_APPEND_BOOL (&opts, "validate", false);
 
    while ((r = bson_json_reader_read (reader, &bson, &error))) {
       if (r < 0) {
@@ -556,7 +556,9 @@ void
 parallel_perf (void)
 {
    perf_test_t *tests[] = {
-      import_perf_new (), export_perf_new (), NULL,
+      import_perf_new (),
+      export_perf_new (),
+      NULL,
    };
 
    run_perf_tests (tests);
