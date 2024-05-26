@@ -182,7 +182,7 @@ _parallel_pool_perf_thread (void *p)
          client = ctx->client;
       }
 
-      if (!mongoc_client_command_simple (ctx->client,
+      if (!mongoc_client_command_simple (client,
                                          "db",
                                          &cmd,
                                          NULL /* read prefs */,
