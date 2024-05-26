@@ -29,6 +29,7 @@
 
 typedef struct {
    pthread_t thread;
+   mongoc_client_pool_t *pool;
    mongoc_client_t *client;
    int n_operations_to_run;
 } parallel_pool_thread_context_t;
@@ -37,6 +38,10 @@ typedef struct {
    perf_test_t base;
    mongoc_client_pool_t *pool;
    int n_threads;
+   // `share_clients` controls whether a client is popped and pushed during
+   // the task thread. If false, a client is checked out for the duration of the
+   // task thead.
+   bool share_clients;
    parallel_pool_thread_context_t *contexts;
 } parallel_pool_perf_test_t;
 
@@ -128,8 +133,13 @@ parallel_pool_perf_before (perf_test_t *test)
    int i;
 
    for (i = 0; i < parallel_pool_test->n_threads; i++) {
-      parallel_pool_test->contexts[i].client =
-         mongoc_client_pool_pop (parallel_pool_test->pool);
+      if (parallel_pool_test->share_clients) {
+         parallel_pool_test->contexts[i].pool = parallel_pool_test->pool;
+      } else {
+         parallel_pool_test->contexts[i].client =
+            mongoc_client_pool_pop (parallel_pool_test->pool);
+      }
+
       parallel_pool_test->contexts[i].n_operations_to_run = OPERATION_COUNT;
    }
 }
@@ -141,6 +151,9 @@ parallel_pool_perf_after (perf_test_t *test)
       (parallel_pool_perf_test_t *) test;
    int i;
 
+   if (parallel_pool_test->share_clients) {
+      return;
+   }
 
    for (i = 0; i < parallel_pool_test->n_threads; i++) {
       mongoc_client_pool_push (parallel_pool_test->pool,
@@ -160,6 +173,15 @@ _parallel_pool_perf_thread (void *p)
    for (i = 0; i < ctx->n_operations_to_run; i++) {
       bson_error_t error;
 
+      mongoc_client_t *client;
+
+      if (!ctx->client) {
+         // Task is expected to pop and push within thread.
+         client = mongoc_client_pool_pop (ctx->pool);
+      } else {
+         client = ctx->client;
+      }
+
       if (!mongoc_client_command_simple (ctx->client,
                                          "db",
                                          &cmd,
@@ -168,6 +190,10 @@ _parallel_pool_perf_thread (void *p)
                                          &error)) {
          MONGOC_ERROR ("Error from ping: %s", error.message);
          abort ();
+      }
+
+      if (!ctx->client) {
+         mongoc_client_pool_push (ctx->pool, client);
       }
    }
 
@@ -228,6 +254,27 @@ parallel_pool_perf_new (const char *name, int n_threads)
       MONGOC_ERROR ("Consider revising this test to use a larger pool size.");
       abort ();
    }
+
+   perf_test_init (test, name, NULL /* data path */, data_size);
+   test->task = parallel_pool_perf_task;
+   test->setup = parallel_pool_perf_setup;
+   test->teardown = parallel_pool_perf_teardown;
+   test->before = parallel_pool_perf_before;
+   test->after = parallel_pool_perf_after;
+   return test;
+}
+
+static perf_test_t *
+parallel_pool_perf_popduringtask_new (const char *name, int n_threads)
+{
+   parallel_pool_perf_test_t *parallel_pool_test =
+      bson_malloc0 (sizeof (parallel_pool_perf_test_t));
+   perf_test_t *test = (perf_test_t *) parallel_pool_test;
+   int64_t data_size;
+
+   parallel_pool_test->share_clients = true;
+   parallel_pool_test->n_threads = n_threads;
+   data_size = PING_COMMAND_SIZE * OPERATION_COUNT * n_threads;
 
    perf_test_init (test, name, NULL /* data path */, data_size);
    test->task = parallel_pool_perf_task;
@@ -428,6 +475,16 @@ parallel_client_perf (void)
       parallel_single_perf_new ("Parallel/Single/Threads:1", 1),
       parallel_single_perf_new ("Parallel/Single/Threads:10", 10),
       parallel_single_perf_new ("Parallel/Single/Threads:100", 100),
+      parallel_pool_perf_popduringtask_new (
+         "Parallel/Pool/ShareClients/Threads:1", 1),
+      parallel_pool_perf_popduringtask_new (
+         "Parallel/Pool/ShareClients/Threads:10", 10),
+      parallel_pool_perf_popduringtask_new (
+         "Parallel/Pool/ShareClients/Threads:100", 100),
+      // When sharing clients, the number of tasks can exceed the number of
+      // pooled clients.
+      parallel_pool_perf_popduringtask_new (
+         "Parallel/Pool/ShareClients/Threads:150", 150),
       NULL};
 
    run_perf_tests (perf_tests);
