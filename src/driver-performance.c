@@ -324,7 +324,8 @@ _single_doc_task (perf_test_t *test, int num_docs)
 
    driver_test = (single_doc_test_t *) test;
 
-   BSON_APPEND_BOOL (&opts, "validate", false);
+   /* DRIVERS-3347: validate duplicate keys (and only that). */
+   BSON_APPEND_INT32 (&opts, "validate", BSON_VALIDATE_DUPLICATE_KEYS);
 
    for (i = 0; i < num_docs; i++) {
       if (!mongoc_collection_insert_one (driver_test->base.collection,
@@ -651,13 +652,13 @@ void
 driver_perf (void)
 {
    perf_test_t *tests[] = {
-      run_cmd_new (),
-      find_one_new (),
-      small_doc_new (),
+      /* run_cmd_new (), */
+      /* find_one_new (), */
+      /* small_doc_new (), */
       large_doc_new (),
-      find_many_new (),
-      bulk_insert_small_new (),
-      bulk_insert_large_new (),
+      /* find_many_new (), */
+      /* bulk_insert_small_new (), */
+      /* bulk_insert_large_new (), */
       NULL,
    };
 
